@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chunk reader</title>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--desk:#000;--page:#f6eed7;--ink:#33281b;--dim:#9c937f;--mark:#ecca6a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--desk);color:#d8cfb8;font:17px "EB Garamond",Garamond,Georgia,serif}
+header{position:sticky;top:0;z-index:1;background:var(--desk);display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:center;padding:12px}
+input[type=search]{font:inherit;color:var(--ink);background:var(--page);border:1px solid var(--dim);border-radius:4px;padding:6px}
+button,select{font:inherit;color:var(--ink);background:var(--page);border:1px solid var(--dim);border-radius:4px;padding:6px 14px;cursor:pointer}
+#main{background:var(--mark);min-width:90px}
+button:disabled{opacity:.5;cursor:default}
+main{color:var(--ink);max-width:760px;margin:12px auto 60px;background:var(--page);padding:clamp(20px,6vw,64px);box-shadow:0 2px 14px #0002;font:22px/1.8 "EB Garamond",Garamond,Georgia,serif;border-radius:3px 10px 10px 3px;border-left:6px double var(--dim)}
+h1{font-size:1.5em;line-height:1.3;margin:0 0 1em;text-align:center}
+.hidden{display:none}
+#quiz p{margin:1.4em 0 .5em}
+#quiz button{display:block;width:100%;text-align:left;margin:6px 0}
+#quiz button:disabled{opacity:1;cursor:default}
+#quiz .right{background:#b9d3a0;color:#1c2a10}
+#quiz .wrong{background:#e5b0a0;color:#3a140c}
+#text{color:var(--dim)}
+#text p{margin:0 0 .8em;text-align:justify}
+#text .on{color:#000}
+#text.done{color:var(--ink)}
+#history{max-width:760px;margin:0 auto 60px;padding:0 12px;text-align:center}
+#chart{display:flex;align-items:flex-end;justify-content:safe center;gap:6px;overflow-x:auto;margin-bottom:12px}
+.bar{flex:0 0 32px;font-size:13px}
+.bar i{display:block;background:var(--mark);margin:3px 0}
+#credit a{color:inherit}
+#status{text-align:center;min-height:1.9em;margin:18px 12px 0}
+header{background:#17130d;border-bottom:1px solid #6b5a34;box-shadow:0 4px 18px #000c;gap:12px 22px;align-items:flex-end;padding:12px 16px}
+.group{display:flex;flex-direction:column;gap:5px}
+.group>span{font-size:13px;letter-spacing:.04em;color:#b7a77f}
+button,select,input{-webkit-tap-highlight-color:transparent}
+header button,header input[type=search]{height:38px;background:#2a2317;color:#f1e6c8;border:1px solid #51442a}
+header #main{background:#ecca6a;color:#241a0e;border-color:#ecca6a;border-radius:20px;font-weight:600;min-width:120px}
+.search,.seg{display:flex}
+.search input{width:170px;border-radius:20px 0 0 20px;padding-left:14px}
+.search button{border-radius:0 20px 20px 0;border-left:0}
+.seg button{min-width:42px;border-radius:0;border-right-width:0}
+.seg button:first-child{border-radius:20px 0 0 20px}
+.seg button:last-child{border-radius:0 20px 20px 0;border-right-width:1px}
+.seg button[aria-pressed=true]{background:#ecca6a;color:#241a0e}
+select:disabled+.seg{opacity:.5}
+input[type=range]{accent-color:#ecca6a;width:180px;height:38px;margin:0}
+:focus-visible{outline:2px solid #ecca6a;outline-offset:2px}
+#topic:focus,#topic:focus-visible{outline:none;box-shadow:none}
+h1{overflow-wrap:break-word}
+@media (max-width:600px),(max-height:500px){
+  body{padding-bottom:84px}
+  header{position:static;gap:10px 14px;padding:10px 8px}
+  .wide{width:100%}
+  .search input{flex:1;min-width:0;width:auto}
+  header button,header input[type=search]{height:44px}
+  button,select,input[type=search]{min-height:44px}
+  main{margin:6px 6px 32px;padding:20px 14px}
+  #text p{text-align:left}
+  #main{position:fixed;z-index:2;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));min-height:52px;box-shadow:0 2px 12px #000}
+}
+</style>
+</head>
+<body>
+<header>
+  <button id="main">Start</button>
+  <div class="group wide"><span>Topic</span><div class="search"><input id="topic" type="search" aria-label="Topic" placeholder="e.g. aerospace" maxlength="100"><button id="next">New article</button></div></div>
+  <label class="group"><span>Pace · <output id="speedOut">300 WPM</output></span><input type="range" id="speed" min="100" max="1000" step="25" value="300"></label>
+  <div class="group"><span>Chunks per line</span><select id="cols" aria-label="Chunks per line"><option>2</option><option selected>3</option></select></div>
+  <div class="group"><span>Text size</span><select id="size" aria-label="Text size"><option value="18px" data-short="S">Small</option><option value="22px" data-short="M" selected>Medium</option><option value="27px" data-short="L">Large</option></select></div>
+  <div class="group"><span>Language</span><select id="lang" aria-label="Language"><option value="en" data-short="EN">English</option><option value="tr" data-short="TR">Türkçe</option></select></div>
+</header>
+<p id="status" role="status"></p>
+<main>
+  <h1 id="title"></h1>
+  <div id="text"></div>
+  <div id="quiz"></div>
+  <p id="credit" hidden><small>Text from <a id="source" target="_blank" rel="noopener">this Wikipedia article</a>, shortened, under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>.</small></p>
+</main>
+<section id="history">
+  <h2>Your progress</h2>
+  <div id="chart"></div>
+  <button id="clear">Clear history</button>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const api = () => `https://${$('lang').value}.wikipedia.org/w/api.php?format=json&origin=*&action=query&`;
+const MAX_WORDS = 500;
+const MIN_COVERED = 0.9;
+const PRESS = matchMedia('(pointer: coarse)').matches ? 'Tap the button' : 'Press Space or Enter';
+
+let paragraphs = [], chunks = [], total = 0;
+let state = 'loading';           // loading | ready | reading | done
+let current = 0, timer, startTime, lastPage;
+
+async function getJSON(params) {
+  const res = await fetch(api() + params, { signal: AbortSignal.timeout(10000) });
+  if (!res.ok) throw new Error(res.status);
+  return res.json();
+}
+
+async function loadArticle() {
+  clearTimeout(timer);
+  setState('loading');
+  $('title').textContent = '';
+  $('credit').hidden = true;
+  $('text').textContent = '';
+  $('quiz').textContent = '';
+  $('status').textContent = 'Finding an article…';
+  try {
+    const topic = $('topic').value.trim();
+    let matches = [];
+    if (topic) {
+      const found = await getJSON('generator=search&gsrnamespace=0&gsrlimit=30&prop=info&gsrsearch=' + encodeURIComponent(topic));
+      matches = Object.values(found.query?.pages || {});
+      // Avoid repeating the last article, unless it is the only match
+      if (matches.length > 1) matches = matches.filter(page => page.pageid !== lastPage);
+      if (!matches.length) {
+        setState('error');
+        $('status').textContent = `No articles found for “${topic}”. Try another topic, or clear the box for a random one.`;
+        return;
+      }
+    }
+    for (let attempt = 0; attempt < 5; attempt++) {
+      // Many random pages are tiny, so take 20 and keep the longest
+      let best;
+      if (topic) {
+        // A random match, preferring ones long enough to read
+        const long = matches.filter(page => page.length > 5000);
+        const pool = long.length ? long : matches;
+        if (!pool.length) break;
+        best = pool[Math.floor(Math.random() * pool.length)];
+        matches = matches.filter(page => page !== best);
+      } else {
+        const list = await getJSON('generator=random&grnnamespace=0&grnlimit=20&prop=info');
+        best = Object.values(list.query.pages).sort((a, b) => b.length - a.length)[0];
+      }
+      const data = await getJSON('prop=extracts&explaintext=1&pageids=' + best.pageid);
+      const raw = data.query.pages[best.pageid].extract
+        .split(/\n==\s*(See also|References|External links|Notes|Ayrıca bakınız|Kaynakça|Dış bağlantılar|Notlar)\s*==/)[0];
+
+      paragraphs = [];
+      total = 0;
+      for (const line of raw.split('\n')) {
+        const words = line.trim().split(/\s+/);
+        if (words.length < 8 || line.startsWith('=')) continue;  // skip headings and fragments
+        paragraphs.push(words);
+        total += words.length;
+        if (total >= MAX_WORDS) break;
+      }
+      if (total >= 150) {
+        lastPage = best.pageid;
+        $('title').textContent = best.title;
+        $('source').href = `https://${$('lang').value}.wikipedia.org/?curid=${best.pageid}`;
+        $('credit').hidden = false;
+        $('title').lang = $('text').lang = $('quiz').lang = $('lang').value;
+        reset();
+        return;
+      }
+    }
+    throw new Error('only short articles');
+  } catch (e) {
+    setState('error');
+    $('status').textContent = 'Could not load an article. Check your connection and press New article.';
+  }
+}
+
+// Let the text flow naturally, then split each printed line into 2 or 3 chunks
+function layout() {
+  const box = $('text'), cols = +$('cols').value;
+  box.textContent = '';
+  for (const words of paragraphs) {
+    const p = box.appendChild(document.createElement('p'));
+    for (const word of words) {
+      const span = document.createElement('span');
+      span.textContent = word;
+      p.append(span, ' ');
+    }
+  }
+  chunks = [];
+  const area = box.getBoundingClientRect();
+  let lastKey;
+  for (const span of box.querySelectorAll('span')) {
+    const rect = span.getBoundingClientRect();
+    const col = Math.min(cols - 1, Math.floor((rect.left + rect.width / 2 - area.left) / area.width * cols));
+    const key = Math.round(rect.top) + ':' + col;
+    if (key !== lastKey) chunks.push({ els: [], words: 0 });
+    lastKey = key;
+    chunks[chunks.length - 1].els.push(span);
+    chunks[chunks.length - 1].words++;
+  }
+}
+
+function setState(s) {
+  state = s;
+  $('main').textContent = s === 'reading' ? 'Finish' : s === 'done' ? 'Read again' : 'Start';
+  $('lang').disabled = $('topic').disabled = s === 'loading';
+  $('main').disabled = s === 'loading' || s === 'error';
+  $('text').classList.toggle('done', s === 'done');
+}
+
+function reset() {
+  clearTimeout(timer);
+  $('quiz').textContent = '';
+  $('text').classList.remove('hidden');
+  layout();
+  setState('ready');
+  $('status').textContent = total + ' words. ' + PRESS + ' to start, and again when you finish.';
+}
+
+function mark(i, on) {
+  chunks[i]?.els.forEach(el => el.classList.toggle('on', on));
+}
+
+// Every chunk gets the same time, and the whole text still averages the chosen WPM
+function duration() {
+  return total * 60000 / +$('speed').value / chunks.length;
+}
+
+// "from" is when this chunk was due, so small timer delays don't add up
+function show(i, from = performance.now()) {
+  mark(current, false);
+  current = i;
+  mark(i, true);
+  clearTimeout(timer);
+  // The last chunk waits for Finish
+  const due = from + duration();
+  if (i < chunks.length - 1) timer = setTimeout(() => show(i + 1, due), due - performance.now());
+}
+
+function start() {
+  reset();
+  setState('reading');
+  $('status').textContent = 'Reading. ' + PRESS + ' when you finish.';
+  startTime = performance.now();
+  current = 0;
+  show(0);
+}
+
+function finish() {
+  const seconds = (performance.now() - startTime) / 1000;
+  clearTimeout(timer);
+  mark(current, false);
+  // Only count the session if the highlight covered enough of the text
+  const covered = chunks.slice(0, current + 1).reduce((n, c) => n + c.words, 0) / total;
+  if (covered < MIN_COVERED) {
+    setState('ready');
+    $('status').textContent = `Not saved: the highlight reached ${Math.floor(covered * 100)}% of the text, and ${MIN_COVERED * 100}% is needed. ${PRESS} to try again.`;
+    return;
+  }
+  setState('done');
+  $('status').textContent =
+    `${Math.round(total / seconds * 60)} WPM: ${total} words in ${seconds.toFixed(1)} seconds.`;
+  const history = loadHistory();
+  history.push({ date: Date.now(), lang: $('lang').value, wpm: Math.round(total / seconds * 60), score: null });
+  saveHistory(history);
+  showQuiz();
+}
+
+function toggle() {
+  if (state === 'reading') finish();
+  else if (state !== 'loading' && state !== 'error') start();
+}
+
+$('main').onclick = e => { e.target.blur(); toggle(); };
+$('next').onclick = e => { e.target.blur(); if (state !== 'loading') loadArticle(); };
+$('cols').onchange = e => { e.target.blur(); if (state !== 'loading' && state !== 'error') reset(); };
+$('speed').oninput = e => $('speedOut').textContent = e.target.value + ' WPM';
+$('speed').onchange = e => e.target.blur();
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && state === 'reading') return reset();
+  if ((e.key !== ' ' && e.key !== 'Enter') || e.target.closest('button,select,input') || (state !== 'ready' && state !== 'reading')) return;
+  e.preventDefault();
+  if (!e.repeat) toggle();
+});
+
+// Re-flow the chunks, keeping your place
+function reflow() {
+  if (state === 'loading' || state === 'error' || state === 'done') return;
+  const before = chunks.slice(0, current).reduce((n, c) => n + c.words, 0);
+  layout();
+  if (state !== 'reading') return;
+  let i = 0, seen = 0;
+  while (i < chunks.length - 1 && seen + chunks[i].words <= before) seen += chunks[i++].words;
+  current = i;
+  show(i);
+}
+
+$('size').onchange = e => {
+  e.target.blur();
+  document.querySelector('main').style.fontSize = e.target.value;
+  reflow();
+};
+
+let lastWidth = innerWidth;
+addEventListener('resize', () => {
+  if (innerWidth === lastWidth) return;
+  lastWidth = innerWidth;
+  reflow();
+});
+
+// Progress is kept in this browser only
+function loadHistory() {
+  try { return JSON.parse(localStorage.getItem('readingHistory')) || []; }
+  catch { return []; }
+}
+
+function saveHistory(history) {
+  try { localStorage.setItem('readingHistory', JSON.stringify(history.slice(-100))); }
+  catch { /* storage blocked: reading still works */ }
+  drawHistory(history);
+}
+
+function drawHistory(history = loadHistory()) {
+  const recent = history.slice(-20), top = Math.max(...recent.map(h => h.wpm)), chart = $('chart');
+  chart.textContent = recent.length ? '' : 'Finish an article to see your results here.';
+  $('clear').hidden = !recent.length;
+  for (const h of recent) {
+    const bar = chart.appendChild(document.createElement('div'));
+    bar.className = 'bar';
+    bar.title = `${new Date(h.date).toLocaleString()}, ${h.lang.toUpperCase()}`;
+    const stick = document.createElement('i');
+    stick.style.height = Math.max(4, h.wpm / top * 100) + 'px';
+    bar.append(String(h.wpm), stick, h.score || '–');
+  }
+}
+
+$('topic').onkeydown = e => {
+  if (e.key !== 'Enter' || state === 'loading') return;
+  e.preventDefault();
+  e.target.blur();
+  loadArticle();
+};
+$('lang').onchange = e => { e.target.blur(); loadArticle(); };
+$('clear').onclick = e => {
+  e.target.blur();
+  if (confirm('Delete all saved results?')) saveHistory([]);
+};
+drawHistory();
+
+const shuffle = a => a.map(v => [Math.random(), v]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
+const clean = w => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+const kinds = [
+  w => /^(1[0-9]|20)\d\d$/.test(w),   // years
+  w => /^\p{Lu}\p{Ll}{3,}$/u.test(w),  // names
+  w => /^\p{Ll}{7,}$/u.test(w)         // longer words
+];
+
+// Fill-in-the-blank questions built from sentences in the article
+function makeQuestions() {
+  const sentences = paragraphs.flatMap(p => p.join(' ').split(/(?<=[.!?])\s+(?=\p{Lu})/u))
+    .filter(s => s.split(' ').length >= 8);
+  const all = [...new Set(paragraphs.flat().map(clean))];
+  const used = new Set(), questions = [];
+  for (let part = 0; part < 3; part++) {
+    // One question each from the start, middle and end
+    const slice = sentences.slice(Math.floor(part * sentences.length / 3), Math.floor((part + 1) * sentences.length / 3));
+    let found;
+    for (const kind of kinds) {
+      for (const sentence of shuffle(slice)) {
+        const answer = shuffle(sentence.split(' ').slice(1).map(clean))
+          .find(w => kind(w) && !used.has(w));
+        if (!answer) continue;
+        const others = shuffle(all.filter(w => kind(w) && w !== answer && !sentence.includes(w))).slice(0, 3);
+        if (others.length < 3) continue;
+        found = { text: sentence.replace(new RegExp(`(?<![\\p{L}\\p{N}])${answer}(?![\\p{L}\\p{N}])`, 'gu'), '_____'), answer, options: shuffle([answer, ...others]) };
+        break;
+      }
+      if (found) break;
+    }
+    if (found) { used.add(found.answer); questions.push(found); }
+  }
+  return questions;
+}
+
+function showQuiz() {
+  const questions = makeQuestions(), quiz = $('quiz'), result = $('status').textContent;
+  if (!questions.length) return;
+  $('text').classList.add('hidden');     // no peeking
+  let answered = 0, score = 0;
+  questions.forEach((q, n) => {
+    quiz.appendChild(document.createElement('p')).textContent = `${n + 1}. ${q.text}`;
+    const group = quiz.appendChild(document.createElement('div'));
+    for (const option of q.options) {
+      const button = group.appendChild(document.createElement('button'));
+      button.textContent = option;
+      button.onclick = () => {
+        [...group.children].forEach(b => {
+          b.disabled = true;
+          if (b.textContent === q.answer) b.classList.add('right');
+        });
+        if (option === q.answer) score++;
+        else button.classList.add('wrong');
+        if (++answered === questions.length) {
+          const history = loadHistory();
+          if (history.length) history[history.length - 1].score = `${score}/${questions.length}`;
+          saveHistory(history);
+          $('status').textContent = `${result} Comprehension: ${score} of ${questions.length}.`;
+          $('text').classList.remove('hidden');
+        }
+      };
+    }
+  });
+}
+
+// Show each dropdown as a row of buttons
+for (const select of document.querySelectorAll('header select')) {
+  select.hidden = true;
+  const group = document.createElement('div');
+  group.className = 'seg';
+  const paint = () => [...group.children].forEach((b, i) => b.setAttribute('aria-pressed', i === select.selectedIndex));
+  for (const option of select.options) {
+    const button = group.appendChild(document.createElement('button'));
+    button.textContent = option.dataset.short || option.text;
+    button.title = option.text;
+    button.onclick = () => {
+      button.blur();
+      if (select.disabled || select.value === option.value) return;
+      select.value = option.value;
+      paint();
+      select.dispatchEvent(new Event('change'));
+    };
+  }
+  select.after(group);
+  paint();
+}
+
+document.fonts.load('22px "EB Garamond"').catch(() => {}).then(loadArticle);
+</script>
+</body>
+</html>
